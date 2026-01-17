@@ -414,13 +414,17 @@ for i, floor_name in enumerate(floor_names[:-1]):
         df = pd.DataFrame(df_data)
         st.dataframe(df, use_container_width=True, hide_index=True)
         
-        # Floor totals
-        st.markdown(f"""
-        **Floor Totals:** Frame: **{totals['frame']:.3f}** | 
-        Shutter: **{totals['shutter']:.3f}** | 
-        Others: **{totals['others']:.3f}** | 
-        **Grand: {totals['grand']:.3f} cft**
-        """)
+        # Floor totals - styled cards
+        st.markdown("### 📊 Floor Totals")
+        tot_col1, tot_col2, tot_col3, tot_col4 = st.columns(4)
+        with tot_col1:
+            st.metric("🪵 Frame", f"{totals['frame']:.3f} cft")
+        with tot_col2:
+            st.metric("🚪 Shutter", f"{totals['shutter']:.3f} cft")
+        with tot_col3:
+            st.metric("📦 Others", f"{totals['others']:.3f} cft")
+        with tot_col4:
+            st.metric("🏆 Grand Total", f"{totals['grand']:.3f} cft")
 
 # Summary Tab
 with tabs[-1]:
