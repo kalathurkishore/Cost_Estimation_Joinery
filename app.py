@@ -1,6 +1,8 @@
 import streamlit as st
 import pandas as pd
 from io import BytesIO
+import json
+import os
 
 # ============================================
 # PAGE CONFIGURATION
@@ -10,6 +12,44 @@ st.set_page_config(
     page_icon="🪵",
     layout="wide"
 )
+
+# ============================================
+# CONFIGURATION PERSISTENCE
+# ============================================
+CONFIG_FILE = "checkbox_config.json"
+
+def load_checkbox_config():
+    """Load checkbox configuration from JSON file"""
+    if os.path.exists(CONFIG_FILE):
+        try:
+            with open(CONFIG_FILE, 'r') as f:
+                return json.load(f)
+        except (json.JSONDecodeError, IOError):
+            return {}
+    return {}
+
+def save_checkbox_config(config):
+    """Save checkbox configuration to JSON file"""
+    try:
+        with open(CONFIG_FILE, 'w') as f:
+            json.dump(config, f, indent=2)
+    except IOError:
+        pass
+
+def get_checkbox_key(floor_name, designation):
+    """Generate a unique key for checkbox state"""
+    return f"cb_{floor_name}_{designation}"
+
+def initialize_checkbox_states(floor_counts):
+    """Initialize session state for all checkboxes - all selected by default"""
+    saved_config = load_checkbox_config()
+    
+    for floor_name, designations in floor_counts.items():
+        for designation in designations.keys():
+            key = get_checkbox_key(floor_name, designation)
+            if key not in st.session_state:
+                # Use saved config if available, otherwise default to True
+                st.session_state[key] = saved_config.get(key, True)
 
 # ============================================
 # JOINERY DATA DEFINITIONS
@@ -299,26 +339,33 @@ def calculate_item_volumes(designation, count):
         "grand_total": (frame_per_unit + shutter_per_unit + others_per_unit) * count
     }
 
-def calculate_floor_volumes(floor_name):
-    """Calculate all volumes for a floor"""
+def calculate_floor_volumes(floor_name, selected_designations=None):
+    """Calculate all volumes for a floor, filtering by selected designations"""
     floor_items = floor_counts.get(floor_name, {})
     items = []
     totals = {"frame": 0, "shutter": 0, "others": 0, "horizontal": 0, "vertical": 0}
     
     for designation, count in floor_items.items():
         item_calc = calculate_item_volumes(designation, count)
+        # Add checkbox inclusion status
+        key = get_checkbox_key(floor_name, designation)
+        is_included = st.session_state.get(key, True) if selected_designations is None else designation in selected_designations
+        item_calc["included"] = is_included
         items.append(item_calc)
-        totals["frame"] += item_calc["frame_total"]
-        totals["shutter"] += item_calc["shutter_total"]
-        totals["others"] += item_calc["others_total"]
-        totals["horizontal"] += item_calc["horizontal_total"]
-        totals["vertical"] += item_calc["vertical_total"]
+        
+        # Only add to totals if included
+        if is_included:
+            totals["frame"] += item_calc["frame_total"]
+            totals["shutter"] += item_calc["shutter_total"]
+            totals["others"] += item_calc["others_total"]
+            totals["horizontal"] += item_calc["horizontal_total"]
+            totals["vertical"] += item_calc["vertical_total"]
     
     totals["grand"] = totals["frame"] + totals["shutter"] + totals["others"]
     return items, totals
 
 def calculate_grand_totals():
-    """Calculate grand totals across all floors"""
+    """Calculate grand totals across all floors, respecting checkbox states"""
     grand = {"frame": 0, "shutter": 0, "others": 0}
     
     for floor_name in floor_counts.keys():
@@ -329,6 +376,15 @@ def calculate_grand_totals():
     
     grand["total"] = grand["frame"] + grand["shutter"] + grand["others"]
     return grand
+
+def save_current_config():
+    """Save all checkbox states to config file"""
+    config = {}
+    for floor_name, designations in floor_counts.items():
+        for designation in designations.keys():
+            key = get_checkbox_key(floor_name, designation)
+            config[key] = st.session_state.get(key, True)
+    save_checkbox_config(config)
 
 # ============================================
 # STREAMLIT UI
@@ -358,6 +414,9 @@ st.markdown("""
     }
 </style>
 """, unsafe_allow_html=True)
+
+# Initialize checkbox states
+initialize_checkbox_states(floor_counts)
 
 # Header
 st.title("🪵 Joinery Wood Calculation")
@@ -389,12 +448,37 @@ for i, floor_name in enumerate(floor_names[:-1]):
     with tabs[i]:
         st.subheader(f"📋 {floor_name} - Detailed Breakdown")
         
+        # Designation checkboxes in an expander
+        with st.expander("☑️ Select Designations to Include in Calculation", expanded=True):
+            floor_designations = list(floor_counts[floor_name].keys())
+            num_cols = min(len(floor_designations), 6)  # Max 6 columns
+            checkbox_cols = st.columns(num_cols)
+            
+            for idx, designation in enumerate(floor_designations):
+                key = get_checkbox_key(floor_name, designation)
+                item = joinery_data.get(designation, {})
+                item_name = item.get("name", designation) if item else designation
+                
+                with checkbox_cols[idx % num_cols]:
+                    # Create checkbox with callback to save config
+                    new_value = st.checkbox(
+                        f"{designation}",
+                        value=st.session_state.get(key, True),
+                        key=key,
+                        help=f"{item_name}"
+                    )
+            
+            # Save configuration whenever checkboxes change
+            save_current_config()
+        
         items, totals = calculate_floor_volumes(floor_name)
         
         # Create DataFrame
         df_data = []
         for item in items:
+            status = "✓" if item.get("included", True) else "✗"
             df_data.append({
+                "Include": status,
                 "Designation": item["designation"],
                 "Name": item["name"],
                 "Qty": item["count"],
@@ -415,7 +499,7 @@ for i, floor_name in enumerate(floor_names[:-1]):
         st.dataframe(df, use_container_width=True, hide_index=True)
         
         # Floor totals - styled cards
-        st.markdown("### 📊 Floor Totals")
+        st.markdown("### 📊 Floor Totals (Selected Items Only)")
         tot_col1, tot_col2, tot_col3, tot_col4 = st.columns(4)
         with tot_col1:
             st.metric("🪵 Frame", f"{totals['frame']:.3f} cft")
